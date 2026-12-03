@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Run a native app on a private Linux display. Each start creates a separate session.
+set -euo pipefail
+umask 077
+usage() { echo 'Usage: ui start | ui shot SESSION | ui click SESSION X Y | ui key SESSION KEYSYM | ui stop SESSION' >&2; exit 2; }
+
+if [[ ${1:-} == start ]]; then
+  [[ $# == 1 ]] || usage
+  for cmd in xvfb-run Xvfb xauth xdotool dbus-run-session; do command -v "$cmd" >/dev/null || { echo "Missing: $cmd" >&2; exit 1; }; done
+  /usr/bin/python3 -c 'from PIL import features; assert features.check_feature("xcb"), "Pillow requires XCB"'
+  cd "$(dirname "$0")/.."
+  s=$(mktemp -d /tmp/fyne-ui.XXXXXXXX)
+  mkdir -m 700 "$s"/{home,run,tmp}
+  echo "Visual session: $s (startup log: $s/session.log)" >&2
+  if ! go build -o "$s/app" .; then rm -rf -- "$s"; exit 1; fi
+  (
+    cd "$s"
+    trap 'rm -rf -- home run tmp app auth display display.tmp; touch ended' EXIT
+    # No desktop environment, user bus, or authentication inherited from the caller.
+    env -i PATH=/usr/bin:/bin HOME="$s/home" TMPDIR="$s/tmp" LANG=C.UTF-8 XDG_RUNTIME_DIR="$s/run" LIBGL_ALWAYS_SOFTWARE=1 \
+      xvfb-run -a -f "$s/auth" -s '-screen 0 1024x768x24 -nolisten tcp' dbus-run-session -- bash -ec '
+        ./app & app=$!
+        trap '\''kill "$app" 2>/dev/null || :; wait "$app" 2>/dev/null || :'\'' EXIT
+        window=$(timeout 20 xdotool search --sync --onlyvisible --pid "$app" | head -1)
+        test -n "$window"
+        xdotool windowfocus "$window"
+        echo "$DISPLAY" >display.tmp; mv display.tmp display
+        while [[ ! -e stop ]] && kill -0 "$app" 2>/dev/null && (( SECONDS < 1800 )); do sleep .2; done
+      '
+  ) </dev/null >"$s/session.log" 2>&1 & runner=$!
+  for ((i=0; i<240; i++)); do
+    if [[ -s $s/display ]]; then printf '%s\n' "$s"; exit 0; fi
+    kill -0 "$runner" 2>/dev/null || break
+    sleep .1
+  done
+  touch "$s/stop"; echo "No app window appeared; see $s/session.log" >&2; exit 1
+fi
+
+[[ $# -ge 2 ]] || usage
+s=$2
+[[ $s =~ ^/tmp/fyne-ui\.[[:alnum:]]{8}$ && -d $s && -O $s && ! -L $s ]] || { echo 'Invalid private session directory' >&2; exit 1; }
+if [[ $1 == stop ]]; then
+  [[ $# == 2 ]] || usage; touch "$s/stop"
+  for ((i=0; i<50; i++)); do [[ ! -e $s/ended ]] || exit 0; sleep .1; done
+  echo "Shutdown not confirmed; see $s/session.log" >&2; exit 1
+fi
+[[ ! -e $s/stop && -s $s/display && -s $s/auth ]] || { echo 'Session is not active' >&2; exit 1; }
+read -r DISPLAY <"$s/display"
+[[ $DISPLAY =~ ^:[0-9]+$ ]] || { echo 'Invalid private display' >&2; exit 1; }
+export DISPLAY XAUTHORITY="$s/auth"
+case $1 in
+  shot) [[ $# == 2 ]] || usage
+    /usr/bin/python3 - "$s" <<'PY'
+import os, sys, tempfile
+from PIL import ImageGrab
+image = ImageGrab.grab(xdisplay=os.environ['DISPLAY'])
+with tempfile.NamedTemporaryFile(dir=sys.argv[1], prefix='shot-', suffix='.png', delete=False) as f:
+    image.save(f, 'PNG')
+    print(f.name)
+PY
+    ;;
+  click) [[ $# == 4 && $3 =~ ^[0-9]+$ && $4 =~ ^[0-9]+$ ]] || usage; xdotool mousemove "$3" "$4" click 1 ;;
+  key) [[ $# == 3 && $3 =~ ^[[:alnum:]_+]+$ ]] || usage; xdotool key "$3" ;;
+  *) usage ;;
+esac

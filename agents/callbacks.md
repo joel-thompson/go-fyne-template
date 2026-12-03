@@ -12,6 +12,6 @@ If the screen can close or a newer request can replace the old one, cancel obsol
 
 `fyne.Do` queues the update; returning from it does not mean the update has run. Use `fyne.DoAndWait` from a worker only when its next step actually depends on completion. Never block the UI callback waiting for a worker that needs the UI to proceed.
 
-When adding background work on Fyne 2.8, also run `CGO_ENABLED=0 go test -tags ci,migrated_fynedo ./...`. To exercise the interaction on a desktop with the same [threading migration](https://docs.fyne.io/explore/migrations/) enabled, use `go run -tags migrated_fynedo .`.
+When adding background work on Fyne 2.8, also run `CGO_ENABLED=0 go test -tags ci,migrated_fynedo ./...`. To inspect the interaction with the same [threading migration](https://docs.fyne.io/explore/migrations/) enabled, start the [private visual session](visual-testing.md) with `GOFLAGS=-tags=migrated_fynedo ./scripts/ui start`.
 
 Source: [Fyne: Using Goroutines](https://docs.fyne.io/started/goroutines/), including version-specific migration notes.

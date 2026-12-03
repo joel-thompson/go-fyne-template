@@ -1,0 +1,8 @@
+version: '3'
+
+tasks:
+  lint:
+    desc: Check Go code with vet and Staticcheck
+    cmds:
+      - go vet ./...
+      - go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
